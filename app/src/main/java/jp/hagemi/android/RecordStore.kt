@@ -80,8 +80,16 @@ class RecordStore(context: Context) {
         val bald = region("bald")
         val reference = if (item.has("reference")) region("reference") else null
         val count = if (item.has("count")) item.getInt("count") else null
+        val calibrated = runCatching {
+            val data = item.getJSONObject("area10mmV1")
+            fun line(key: String) = data.getJSONArray(key).let { a ->
+                require(a.length() == 144)
+                List(144) { a.getDouble(it) }
+            }
+            CalibratedArea(region("marker"), line("patch"), line("disk"), data.getDouble("spread"))
+        }.getOrNull()
         Measurement(bald, reference, count, item.optBoolean("candidateCount", false),
-            item.optJSONObject("mesh")?.let { MeshEstimate(it.getDouble("spacing"), it.getInt("points")).also { m -> require(m.isValid) } }).also { it.estimate }
+            item.optJSONObject("mesh")?.let { MeshEstimate(it.getDouble("spacing"), it.getInt("points")).also { m -> require(m.isValid) } }, calibrated).also { it.estimate }
     }.getOrNull()
 
     fun saveMeasurement(record: Record, measurement: Measurement) = synchronized(metadataLock) {
@@ -96,6 +104,11 @@ class RecordStore(context: Context) {
         measurement.count?.let { item.put("count", it) }
         item.put("candidateCount", measurement.candidateCount)
         measurement.mesh?.let { item.put("mesh", JSONObject().put("spacing", it.spacing).put("points", it.points)) }
+        measurement.calibrated?.let {
+            item.put("marker", array(it.marker))
+            item.put("area10mmV1", JSONObject().put("patch", org.json.JSONArray(it.patch))
+                .put("disk", org.json.JSONArray(it.disk)).put("spread", it.spread))
+        }
         json.put("measurement", item)
         val atomic = android.util.AtomicFile(metadata)
         val output = atomic.startWrite()

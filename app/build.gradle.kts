@@ -6,9 +6,10 @@ android {
         applicationId = "jp.hagemi.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.7.3"
+        versionCode = 12
+        versionName = "0.8.0"
     }
+    buildTypes { getByName("debug") { applicationIdSuffix = ".area" } }
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

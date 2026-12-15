@@ -7,7 +7,12 @@ import android.view.View
 
 /** Selection coordinates always refer to the photo, excluding letterboxing. */
 class RegionView(context: Context, private val bitmap: Bitmap) : View(context) {
+    var calibrated: CalibratedArea? = null
+    var selectingMarker = false
+    var marker: Region? = null
+        set(value) { if (value != field) calibrated = null; field = value }
     var bald: Region? = null
+        set(value) { if (value != field) calibrated = null; field = value }
     var reference: Region? = null
     var selectingReference = false
     var analysis: RootCandidates.Result? = null
@@ -70,6 +75,22 @@ class RegionView(context: Context, private val bitmap: Bitmap) : View(context) {
         paint.style = Paint.Style.STROKE
         paint.color = Color.YELLOW
         bald?.let { canvas.drawOval(rect(it), paint) }
+        paint.color = Color.MAGENTA
+        marker?.let { canvas.drawOval(rect(it), paint) }
+        calibrated?.let { result ->
+            paint.color = Color.GREEN
+            paint.strokeWidth = 2 * resources.displayMetrics.density
+            for (line in listOf(result.patch, result.disk)) {
+                val path = Path()
+                for (i in line.indices step 2) {
+                    val x = imageRect.left + line[i].toFloat()*w
+                    val y = imageRect.top + line[i+1].toFloat()*h
+                    if (i == 0) path.moveTo(x,y) else path.lineTo(x,y)
+                }
+                path.close()
+                canvas.drawPath(path,paint)
+            }
+        }
         paint.color = Color.CYAN
         reference?.let { canvas.drawRect(rect(it), paint) }
     }
@@ -87,7 +108,7 @@ class RegionView(context: Context, private val bitmap: Bitmap) : View(context) {
                 if (!drawing) return false
                 val region = Region(minOf(startX, x()), minOf(startY, y()), maxOf(startX, x()), maxOf(startY, y()))
                 if (region.isValid) {
-                    if (selectingReference) reference = region else bald = region
+                    if (selectingMarker) marker = region else if (selectingReference) reference = region else bald = region
                     changed?.invoke(); invalidate()
                 }
                 if (event.actionMasked == MotionEvent.ACTION_UP) { drawing = false; performClick() }

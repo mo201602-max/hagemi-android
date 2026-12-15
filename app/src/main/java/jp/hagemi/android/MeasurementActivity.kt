@@ -47,11 +47,12 @@ class MeasurementActivity : ComponentActivity() {
             runOnUiThread {
                 if (isDestroyed) { bitmap?.recycle(); return@runOnUiThread }
                 if (record == null || bitmap == null) { status.text = "写真を読み込めませんでした"; return@runOnUiThread }
-                status.text = "写真を斜めにドラッグして範囲を囲んでね。\n①黄色の楕円：脱毛範囲　②水色の四角：周囲の比較範囲"
+                status.text = "写真を斜めにドラッグして範囲を囲んでね。\n①黄色の楕円：脱毛範囲　②水色：本数用（任意）\n面積を測るときは③で直径10mmの白い丸シールを囲みます。丸は脱毛部のすぐ横の暗い髪の上に、頭皮と同じ向きで。"
                 val modes = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
                 val baldMode = RadioButton(this).apply { id = View.generateViewId(); text = "①脱毛範囲" }
                 val referenceMode = RadioButton(this).apply { id = View.generateViewId(); text = "②比較範囲" }
-                modes.addView(baldMode); modes.addView(referenceMode); modes.check(baldMode.id)
+                val markerMode = RadioButton(this).apply { id = View.generateViewId(); text = "③白丸" }
+                modes.addView(baldMode); modes.addView(referenceMode); modes.addView(markerMode); modes.check(baldMode.id)
                 root.addView(modes)
                 val image = RegionView(this, bitmap)
                 selection = image
@@ -62,7 +63,18 @@ class MeasurementActivity : ComponentActivity() {
                 fun savedRegion(key: String): Region? = savedInstanceState?.getDoubleArray(key)?.let { Region(it[0], it[1], it[2], it[3]) }
                 image.bald = savedRegion("bald") ?: record.measurement?.bald ?: reviewedArea
                 image.reference = savedRegion("reference") ?: record.measurement?.reference
+                val prior = record.measurement?.calibrated
+                image.marker = savedRegion("marker") ?: prior?.marker
+                image.calibrated = if (savedInstanceState?.containsKey("patch") == true) {
+                    CalibratedArea(requireNotNull(image.marker), savedInstanceState.getDoubleArray("patch")!!.toList(),
+                        savedInstanceState.getDoubleArray("disk")!!.toList(), savedInstanceState.getDouble("spread"))
+                } else prior?.takeIf { savedInstanceState == null }
                 root.addView(image, LinearLayout.LayoutParams(-1, (360 * resources.displayMetrics.density).toInt()))
+                val measureArea = Button(this).apply { text = "①と③から面積を測る" }
+                root.addView(measureArea)
+                val areaStatus = text("", 16f)
+                root.addView(areaStatus)
+                root.addView(text("緑の線が両方の輪郭に合ったら下の保存ボタンへ。斜め撮影・髪の重なり・頭の丸みで誤差が出ます。", 12f))
                 root.addView(Button(this).apply {
                     text = "生え際候補を追跡して確認"
                     setOnClickListener {
@@ -72,7 +84,7 @@ class MeasurementActivity : ComponentActivity() {
                             .putExtra("recordId", record.id).putExtra("bald", doubleArrayOf(bald.left, bald.top, bald.right, bald.bottom)))
                     }
                 })
-                modes.setOnCheckedChangeListener { _, checked -> image.selectingReference = checked == referenceMode.id }
+                modes.setOnCheckedChangeListener { _, checked -> image.selectingReference = checked == referenceMode.id; image.selectingMarker = checked == markerMode.id }
                 val count = EditText(this).apply {
                     hint = "比較範囲で確認できた毛の本数（任意）"
                     inputType = android.text.InputType.TYPE_CLASS_NUMBER
@@ -85,7 +97,7 @@ class MeasurementActivity : ComponentActivity() {
                 root.addView(text("比較範囲は脱毛範囲の外側、すぐ近くの同じ向きの頭皮へ。横切る毛ではなく、生え際を確認できる毛を数えます。数えられない写真では本数を空欄にしてください。"))
                 val result = text("")
                 root.addView(result)
-                root.addView(text("楕円による面積の近似です。写真内の割合は撮影距離で変わるため、それだけで経過比較はできません。換算値も周囲の入力値に基づく実験的な推定で、実際に抜けた本数ではありません。自動解析で表示する点は生え際の候補です。cm²への換算は未対応です。", 12f))
+                root.addView(text("楕円による面積の近似です。写真内の割合は撮影距離で変わるため、それだけで経過比較はできません。換算値も周囲の入力値に基づく実験的な推定で、実際に抜けた本数ではありません。自動解析で表示する点は生え際の候補です。本数の計算には黄色の楕円を使います。", 12f))
                 fun measurement(): Measurement {
                     val bald = image.bald ?: error("①脱毛範囲を囲んでください")
                     val raw = count.text.toString().trim()
@@ -95,9 +107,10 @@ class MeasurementActivity : ComponentActivity() {
                         number
                     }
                     if (n != null) require(image.reference != null) { "②比較範囲を囲んでください" }
-                    return Measurement(bald, image.reference, n, candidateCount, meshEstimate).also { it.estimate }
+                    return Measurement(bald, image.reference, n, candidateCount, meshEstimate, image.calibrated).also { it.estimate }
                 }
                 fun refresh() {
+                    areaStatus.text = image.calibrated?.label.orEmpty()
                     result.text = runCatching {
                         val m = measurement()
                         val fraction = String.format(Locale.JAPAN, "%.2f", AreaEstimate.fraction(m.bald) * 100)
@@ -106,6 +119,35 @@ class MeasurementActivity : ComponentActivity() {
                     }.getOrElse { it.message ?: "範囲を確認してください" }
                 }
                 var requestVersion = 0
+                measureArea.setOnClickListener {
+                    val patch = image.bald
+                    val disk = image.marker
+                    if (patch == null || disk == null) {
+                        areaStatus.text = "①脱毛部と③白丸をそれぞれ囲んでください"
+                        return@setOnClickListener
+                    }
+                    val version = requestVersion
+                    measureArea.isEnabled = false
+                    areaStatus.text = "輪郭を解析中…"
+                    worker.execute {
+                        val answer = runCatching {
+                            val pixels = IntArray(bitmap.width * bitmap.height)
+                            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                            CalibratedArea.measure(pixels, bitmap.width, bitmap.height, patch, disk)
+                        }
+                        runOnUiThread {
+                            if (!isDestroyed) {
+                                measureArea.isEnabled = true
+                                if (version == requestVersion && patch == image.bald && disk == image.marker) {
+                                    image.calibrated = answer.getOrNull()
+                                    image.invalidate()
+                                    refresh()
+                                    answer.exceptionOrNull()?.let { areaStatus.text = it.message ?: "測定できません" }
+                                } else refresh()
+                            }
+                        }
+                    }
+                }
                 var candidateResult: RootCandidates.Result? = null
                 val analysisStatus = text("自動解析は試作です。点が本当の生え際か確認してください")
                 val propose = Button(this).apply { text = "脱毛範囲と周囲を自動提案" }
@@ -122,8 +164,9 @@ class MeasurementActivity : ComponentActivity() {
                 root.addView(histogram, LinearLayout.LayoutParams(-1, (110 * resources.displayMetrics.density).toInt()))
                 root.addView(useMesh)
                 binary.setOnCheckedChangeListener { _, checked -> image.showBinary = checked; image.invalidate() }
-                image.changed = {
+                image.changed = changed@{
                     requestVersion++
+                    if (image.selectingMarker) { refresh(); return@changed }
                     meshEstimate = null; pendingMesh = null; image.meshEstimate = null; image.spacingResult = null
                     useMesh.isEnabled = false; histogram.result = null; histogram.invalidate()
                     candidateResult = null; image.analysis = null
@@ -307,6 +350,12 @@ class MeasurementActivity : ComponentActivity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         fun save(key: String, region: Region?) { region?.let { outState.putDoubleArray(key, doubleArrayOf(it.left, it.top, it.right, it.bottom)) } }
+        save("marker", selection?.marker)
+        selection?.calibrated?.let {
+            outState.putDoubleArray("patch", it.patch.toDoubleArray())
+            outState.putDoubleArray("disk", it.disk.toDoubleArray())
+            outState.putDouble("spread", it.spread)
+        }
         save("bald", selection?.bald); save("reference", selection?.reference)
         meshEstimate?.let { outState.putDouble("meshSpacing", it.spacing); outState.putInt("meshPoints", it.points) }
         outState.putBoolean("candidateCount", candidateCount)
