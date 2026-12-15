@@ -24,6 +24,23 @@ class HairReviewStorageTest {
         store=RecordStore(context)
     }
     private fun review()=HairReview(Region(.2,.2,.8,.8),listOf(HairCandidate(HairPoint(.4f,.4f),listOf(HairPoint(.4f,.4f)),listOf("short"),HairVerdict.HOLD)))
+    @Test fun areaSurvivesReopenAndReview() {
+        val old = store.list().single()
+        val area = Region(.1,.2,.5,.6)
+        val marker = Region(.6,.2,.8,.4)
+        val pixels = IntArray(40000) {
+            val x = it%200
+            val y = it/200
+            if ((x-60)*(x-60)+(y-80)*(y-80)<1600 || (x-140)*(x-140)+(y-60)*(y-60)<400) 200 else 20
+        }
+        val fit = CalibratedArea.measure(pixels,200,200,area,marker)
+        store.saveMeasurement(old,Measurement(area,null,null,calibrated=fit))
+        store.saveHairReview(old,review())
+        val saved = store.list().single().measurement!!.calibrated!!
+        assertEquals(fit.cm2,saved.cm2,.000001)
+        assertEquals(Math.PI,saved.cm2,.15)
+        assertEquals(marker,saved.marker)
+    }
     @Test fun legacyRecordsRemainReadableWithoutReview() {
         val record=store.list().single();assertEquals("前のメモ",record.note);assertNull(record.hairSummary);assertNull(store.loadHairReview(record))
     }

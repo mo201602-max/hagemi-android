@@ -525,7 +525,7 @@ class MainActivity : ComponentActivity() {
         while (maxOf(options.outWidth, options.outHeight) / sample > edge) sample *= 2
         return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
     }
-    private fun measurementSummary(value: Measurement) = value.estimate?.let {
+    private fun measurementSummary(value: Measurement) = value.calibrated?.label ?: value.estimate?.let {
         if (value.mesh != null) "境界間隔の格子換算：約${AreaEstimate.rounded(it)}点相当"
         else if (value.candidateCount) "候補密度の参考換算：約${AreaEstimate.rounded(it)}個相当"
         else "推定 約${AreaEstimate.rounded(it)}本分（手動密度）"

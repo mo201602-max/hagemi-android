@@ -20,6 +20,6 @@ object AreaEstimate {
     fun rounded(value: Double): Int = value.roundToInt()
 }
 
-data class Measurement(val bald: Region, val reference: Region?, val count: Int?, val candidateCount: Boolean = false, val mesh: MeshEstimate? = null) {
+data class Measurement(val bald: Region, val reference: Region?, val count: Int?, val candidateCount: Boolean = false, val mesh: MeshEstimate? = null, val calibrated: CalibratedArea? = null) {
     val estimate: Double? get() = mesh?.amount(bald) ?: if (reference != null && count != null) AreaEstimate.missingHairs(bald, reference, count) else null
 }
